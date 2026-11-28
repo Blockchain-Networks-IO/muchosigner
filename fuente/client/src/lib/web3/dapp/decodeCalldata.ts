@@ -9,8 +9,8 @@
  *
  *   1. **Nunca se inventa.** Solo se decodifica lo que casa con una ABI conocida
  *      (ERC-20, Permit2, Universal Router de Uniswap, gestor de posiciones v3,
- *      Aave v3, WETH, `setApprovalForAll`). Lo demás sale como «operación no
- *      reconocida» y el hex crudo sigue disponible (plegado) para quien quiera
+ *      Aave v3, WETH, el DCA de Mucho Finance, `setApprovalForAll`). Lo demás
+ *      sale como «operación no reconocida» y el hex crudo sigue disponible (plegado) para quien quiera
  *      mirarlo. Un decodificador que se equivoca es más peligroso que ninguno.
  *   2. **Lo que se ve es lo que se firma.** Esto solo DESCRIBE; no altera la tx.
  *      El ejecutor (`requests.ts`) firma exactamente los bytes que llegaron.
@@ -34,6 +34,7 @@ import {
 } from "viem";
 import { getChain, evmChainById, type ChainKey } from "@shared/wallet/chains";
 import { knownTokens } from "@/lib/web3/tokens";
+import { MUCHO } from "@/lib/web3/mucho/config";
 import { knownContract, PERMIT2_ADDRESS, UR_ADDRESS_THIS, UR_MSG_SENDER } from "./knownContracts";
 
 // ── Tipos de salida ───────────────────────────────────────────────────────────
@@ -221,6 +222,22 @@ const V3_POSITIONS_ABI = parseAbi([
 
 const V4_POSITIONS_ABI = parseAbi([
   "function modifyLiquidities(bytes unlockData, uint256 deadline)",
+]);
+
+/** DCA de Mucho Finance: la factoría y el propio contrato de cada estrategia. */
+const MUCHO_DCA_FACTORY_ABI = parseAbi([
+  "function createExchanger((string networkDestination, string tokenDestination, string addressDestination, address token, uint256 amount, uint256 timeBetweenGets, bool throughDM2, uint256 dm2Lapse, uint256 timeStampFirstGet, uint256 timeStampLastGet, uint256 maxBuyPrice) exchangeParams)",
+]);
+
+const MUCHO_DCA_EXCHANGER_ABI = parseAbi([
+  "function addDestinationAddress(string addr)",
+  "function clearDestinationAddresses()",
+  "function advanceDestinationIndex()",
+  "function disableContract()",
+  "function enableContract()",
+  "function setMaxBuyPrice(uint256 _maxBuyPrice)",
+  "function setFeeManager(address _feeManager)",
+  "function withdrawAllToken()",
 ]);
 
 type Decoder = (args: {
@@ -807,6 +824,130 @@ const decodeV4Positions: Decoder = ({ data, chainKey, input }) => {
   };
 };
 
+// ── DCA de Mucho Finance ──────────────────────────────────────────────────────
+
+/** «cada 2 días», «cada 30 min»… a partir de segundos. */
+export function everyLabel(seconds: bigint): string {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) return `${seconds} s`;
+  const units: [number, string, string][] = [
+    [604_800, "semana", "semanas"],
+    [86_400, "día", "días"],
+    [3_600, "hora", "horas"],
+    [60, "min", "min"],
+  ];
+  for (const [u, one, many] of units) {
+    if (n % u === 0) {
+      const k = n / u;
+      return k === 1 ? `cada ${one}` : `cada ${k} ${many}`;
+    }
+  }
+  return `cada ${n} s`;
+}
+
+/** El precio máximo va en USDC con 6 decimales, como lo escribe mucho.finance. */
+function maxPriceLabel(raw: bigint): string {
+  return raw === 0n ? "sin límite" : `${trimNumber(formatUnits(raw, 6))} USDC`;
+}
+
+const decodeMuchoDca: Decoder = ({ data, chainKey, input, meta }) => {
+  if (chainKey !== "arbitrum") return undefined;
+  const known = knownContract(chainKey, input.to);
+
+  const f = tryDecode(MUCHO_DCA_FACTORY_ABI, data);
+  if (f) {
+    const [p] = f.args as [
+      {
+        networkDestination: string;
+        tokenDestination: string;
+        addressDestination: string;
+        token: Address;
+        amount: bigint;
+        timeBetweenGets: bigint;
+        throughDM2: boolean;
+        dm2Lapse: bigint;
+        timeStampFirstGet: bigint;
+        timeStampLastGet: bigint;
+        maxBuyPrice: bigint;
+      },
+    ];
+    const isFactory = known?.kind === "dca-factory";
+    const lines: DecodedLine[] = [
+      { label: "Compras", value: `${p.tokenDestination} (red ${p.networkDestination})` },
+      { label: "Con", value: `${formatTokenAmount(p.amount, p.token, chainKey, meta)} ${everyLabel(p.timeBetweenGets)}` },
+      { label: "Lo recibes en", value: p.addressDestination, mono: true },
+      { label: "Desde", value: dateLabel(p.timeStampFirstGet) },
+      { label: "Hasta", value: dateLabel(p.timeStampLastGet) },
+      { label: "Precio máximo", value: maxPriceLabel(p.maxBuyPrice) },
+    ];
+    if (p.throughDM2) lines.push({ label: "Compra escalonada", value: `sí (${p.dm2Lapse.toString()})` });
+    return {
+      title: "Crear una estrategia DCA en Mucho Finance",
+      target: known?.name,
+      fn: f.functionName,
+      lines,
+      flags: isFactory
+        ? []
+        : [
+            {
+              level: "danger",
+              text: `El contrato ${shortAddr(input.to ?? "")} no es ninguna de las factorías DCA de Mucho Finance que conocemos. No lo apruebes si no sabes por qué.`,
+            },
+          ],
+      tokens: [getAddress(p.token)],
+      recognized: true,
+    };
+  }
+
+  const e = tryDecode(MUCHO_DCA_EXCHANGER_ABI, data);
+  if (!e) return undefined;
+  // La dirección de una estrategia es de cada usuario: no hay lista que mirar.
+  const flags: DecodedFlag[] = [
+    {
+      level: "warn",
+      text: `Es una función de las estrategias DCA de Mucho Finance, pero el monedero no puede comprobar que ${shortAddr(input.to ?? "")} sea una estrategia tuya. Hazlo solo desde mucho.finance.`,
+    },
+  ];
+  const base = { target: "Estrategia DCA de Mucho Finance", fn: e.functionName, tokens: [] as Address[], recognized: true };
+  switch (e.functionName) {
+    case "addDestinationAddress": {
+      const [addr] = e.args as [string];
+      return { ...base, title: "Añadir una dirección de destino a tu DCA", lines: [{ label: "Dirección", value: addr, mono: true }], flags };
+    }
+    case "clearDestinationAddresses":
+      return { ...base, title: "Vaciar la lista de direcciones de tu DCA", lines: [], flags };
+    case "advanceDestinationIndex":
+      return { ...base, title: "Pasar a la siguiente dirección de tu DCA", lines: [], flags };
+    case "disableContract":
+      return { ...base, title: "Pausar tu estrategia DCA", lines: [], flags };
+    case "enableContract":
+      return { ...base, title: "Reactivar tu estrategia DCA", lines: [], flags };
+    case "setMaxBuyPrice": {
+      const [raw] = e.args as [bigint];
+      return { ...base, title: "Cambiar el precio máximo de tu DCA", lines: [{ label: "Precio máximo", value: maxPriceLabel(raw) }], flags };
+    }
+    case "setFeeManager": {
+      const [fm] = e.args as [Address];
+      const fmFlags =
+        lc(fm) === lc(MUCHO.feeManagerProxy)
+          ? flags
+          : [
+              ...flags,
+              { level: "danger" as const, text: `El gestor de comisiones ${shortAddr(fm)} no es el de Mucho Finance.` },
+            ];
+      return {
+        ...base,
+        title: "Actualizar el gestor de comisiones de tu DCA",
+        lines: [{ label: "Gestor", value: lc(fm) === lc(MUCHO.feeManagerProxy) ? `Mucho Finance (${shortAddr(fm)})` : shortAddr(fm), mono: true }],
+        flags: fmFlags,
+      };
+    }
+    case "withdrawAllToken":
+      return { ...base, title: "Sacar lo que quede en tu estrategia DCA", lines: [], flags };
+  }
+  return undefined;
+};
+
 // ── Entrada ───────────────────────────────────────────────────────────────────
 
 const DECODERS: Decoder[] = [
@@ -816,6 +957,7 @@ const DECODERS: Decoder[] = [
   decodeAave,
   decodeV3Positions,
   decodeV4Positions,
+  decodeMuchoDca,
   decodeNft,
   decodeErc20, // el último: `approve(address,uint256)` comparte selector con ERC-721
 ];

@@ -13,11 +13,12 @@
 import type { Address } from "viem";
 import type { ChainKey } from "@shared/wallet/chains";
 import { AAVE_V3_POOL } from "@shared/wallet/defiContracts";
+import { MUCHO } from "@/lib/web3/mucho/config";
 
 export interface KnownContract {
   name: string;
   /** Familia, para la frase («router de intercambio», «pool de préstamos»…). */
-  kind: "permit2" | "router" | "lending" | "wrapped-native" | "position-manager";
+  kind: "permit2" | "router" | "lending" | "wrapped-native" | "position-manager" | "dca-factory";
 }
 
 /** Permit2 de Uniswap: MISMA dirección en todas las EVM (deployer determinista). */
@@ -46,6 +47,17 @@ const BY_CHAIN: Partial<Record<ChainKey, Record<string, KnownContract>>> = {
     "0x4200000000000000000000000000000000000006": { name: "WETH", kind: "wrapped-native" },
   },
 };
+
+// Factorías del DCA de Mucho Finance (Arbitrum): la de ahora y las anteriores,
+// porque mucho.finance y el monedero pueden ir un paso desfasados (28-11-2026:
+// mucho.finance creaba con la v6 y el monedero aún no la conocía).
+for (const [addr, name] of [
+  [MUCHO.exchangerFactory, "Mucho Finance · DCA (factoría v6)"],
+  [MUCHO.exchangerFactoryV5, "Mucho Finance · DCA (factoría v5)"],
+  [MUCHO.exchangerFactoryV4, "Mucho Finance · DCA (factoría v4)"],
+] as const) {
+  (BY_CHAIN.arbitrum ??= {})[addr.toLowerCase()] = { name, kind: "dca-factory" };
+}
 
 // Los pools de Aave v3 salen del registro de posiciones DeFi (`defi/contracts.ts`):
 // una sola fuente para nombrar lo que se firma y para leer lo que se tiene.
