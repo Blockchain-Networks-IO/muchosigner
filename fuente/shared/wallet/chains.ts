@@ -137,6 +137,24 @@ export interface ChainConfig {
    * se da por 0.
    */
   alchemyNetwork?: string;
+  /**
+   * Slug de la red en la **Data API** de Alchemy (saldos indexados,
+   * `assets/tokens/by-address`). Es OTRO campo a propósito: Alchemy no usa el
+   * mismo slug en sus dos APIs — Polygon es `polygon-mainnet` en el RPC y
+   * `matic-mainnet` en la Data API—, así que un solo campo sirviendo a las dos
+   * deja una de ellas en blanco sin dar error.
+   *
+   * **No hereda de `alchemyNetwork`**: tener endpoint RPC no demuestra que la
+   * Data API indexe esa red, y mandarle una que no conoce puede tumbar la
+   * petición ENTERA (van hasta 5 redes por llamada). Una red sin este campo se
+   * lee por RPC, como hasta ahora — nunca se da por 0.
+   */
+  alchemyDataNetwork?: string;
+}
+
+/** Slug de una red en la Data API de Alchemy, o `undefined` si no la indexa. PURA. */
+export function alchemyDataSlugOf(c: Pick<ChainConfig, "alchemyDataNetwork">): string | undefined {
+  return c.alchemyDataNetwork;
 }
 
 /**
@@ -175,6 +193,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     moralisRpcSlug: "eth",
     drpcNetwork: "ethereum",
     alchemyNetwork: "eth-mainnet",
+    alchemyDataNetwork: "eth-mainnet",
   },
   arbitrum: {
     key: "arbitrum",
@@ -196,6 +215,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     moralisRpcSlug: "arbitrum",
     drpcNetwork: "arbitrum",
     alchemyNetwork: "arb-mainnet",
+    alchemyDataNetwork: "arb-mainnet",
   },
   base: {
     key: "base",
@@ -217,6 +237,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     moralisRpcSlug: "base",
     drpcNetwork: "base",
     alchemyNetwork: "base-mainnet",
+    alchemyDataNetwork: "base-mainnet",
   },
   optimism: {
     key: "optimism",
@@ -238,6 +259,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     moralisRpcSlug: "optimism",
     drpcNetwork: "optimism",
     alchemyNetwork: "opt-mainnet",
+    alchemyDataNetwork: "opt-mainnet",
   },
   polygon: {
     key: "polygon",
@@ -259,6 +281,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     moralisRpcSlug: "polygon",
     drpcNetwork: "polygon",
     alchemyNetwork: "polygon-mainnet",
+    alchemyDataNetwork: "matic-mainnet",
   },
   bnb: {
     key: "bnb",
@@ -289,6 +312,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     moralisRpcSlug: "bsc",
     drpcNetwork: "bsc",
     alchemyNetwork: "bnb-mainnet",
+    alchemyDataNetwork: "bnb-mainnet",
   },
   hyperevm: {
     key: "hyperevm",
@@ -328,6 +352,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     // tiene JSON-RPC, así que su nodo «Hyperliquid» ES la EVM.
     drpcNetwork: "hyperliquid",
     alchemyNetwork: "hyperliquid-mainnet",
+    alchemyDataNetwork: "hyperliquid-mainnet",
     // Swap/bridge: Li.Fi soporta HyperEVM como cadena EVM (chainId 999), así que
     // hay ruta directa EVM↔HyperEVM (la ejecuta `swap/lifiExec` por el proxy RPC
     // de 999). NEAR Intents queda como respaldo y se resuelve por el catálogo en
@@ -353,6 +378,7 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     // Confirmado en el panel de dRPC (14-09-2026): lb.drpc.live/robinhood/<clave>.
     drpcNetwork: "robinhood",
     alchemyNetwork: "robinhood-mainnet",
+    alchemyDataNetwork: "robinhood-mainnet",
     coinType: 60,
     lifiKey: 4663,
     lifi: true,
@@ -403,8 +429,14 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     // 5042) y su Data API la publica SIN chain id numérico: se cruza por este
     // nombre, como Robinhood Chain (`drpcChainKeyOf`).
     drpcNetwork: "arc",
-    // Sin `moralisParam` ni `alchemyNetwork`: no consta que la cubran, así que
-    // su saldo se lee por RPC (`rpcOnlyEvmChains()`), nativo + catálogo.
+    // Alchemy SÍ la sirve por RPC (`arc-mainnet`, comprobado en la pestaña
+    // Endpoints del panel el 30-11-2026). Importa al apagar dRPC: sin este
+    // slug, Arc se quedaba con el RPC público y es una red VISIBLE por defecto
+    // con dinero de clientes.
+    alchemyNetwork: "arc-mainnet",
+    // Sin `moralisParam` ni `alchemyDataNetwork`: tener endpoint RPC no
+    // demuestra que su Data API indexe los saldos, así que su saldo se sigue
+    // leyendo por RPC (`rpcOnlyEvmChains()`), nativo + catálogo.
     lifiKey: 5042,
     lifi: true,
     // El 1Click no publica ningún activo de Arc (catálogo del 04-11-2026): sin
@@ -433,8 +465,13 @@ export const CHAINS: Record<ChainKey, ChainConfig> = {
     // Multicall3 canónico: `eth_getCode` con código (09-11-2026) y es el que
     // publica RISEx en `/v1/system/config`.
     multicall3: MULTICALL3_ADDRESS,
-    // Sin `moralisParam`, `drpcNetwork` (rise.drpc.org da 404) ni
-    // `alchemyNetwork`: su saldo se lee por RPC (`rpcOnlyEvmChains()`).
+    // Alchemy la sirve por RPC (`rise-mainnet`, comprobado en la pestaña
+    // Endpoints del panel el 30-11-2026). Es su PRIMER segundo proveedor: sin
+    // `moralisParam` ni `drpcNetwork` (rise.drpc.org da 404) vivía solo del
+    // RPC público.
+    alchemyNetwork: "rise-mainnet",
+    // Sin `alchemyDataNetwork`: su saldo se sigue leyendo por RPC
+    // (`rpcOnlyEvmChains()`).
     // Ni Li.Fi ni el 1Click la cubren: los dólares llegan por el puente de
     // LayerZero de RISEx (USDC.e) desde Arbitrum, Ethereum o Base.
     lifi: false,
