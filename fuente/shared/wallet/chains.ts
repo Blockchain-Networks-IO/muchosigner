@@ -533,6 +533,33 @@ export function nativeAliasToken(
   return (CHAINS as Record<string, ChainConfig>)[key]?.nativeAsToken ?? null;
 }
 
+/**
+ * Cómo se llama un activo que viene de un INDEXADOR (Alchemy, dRPC, Moralis).
+ *
+ * El NATIVO lo nombra el CATÁLOGO, nunca el proveedor: la moneda de cada red
+ * ya está declarada aquí (`nativeSymbol`) y los indexadores no mandan
+ * `tokenMetadata` para ella — Alchemy no la manda en absoluto—, así que
+ * confiar en su respuesta pintaba «???» sobre el ETH de media cartera
+ * (reportado el 01-12-2026 en una multifirma: importes y valor correctos, el
+ * símbolo no). Es el mismo criterio que el lector por RPC, que siempre ha
+ * usado `chain.nativeSymbol`.
+ *
+ * Para un TOKEN el símbolo sí es del proveedor —el catálogo no conoce todos—
+ * y «???» se queda como lo que es: no hemos podido saber cómo se llama. PURA.
+ */
+export function indexedAssetSymbol(
+  chain: string,
+  isNative: boolean,
+  fromProvider?: string | null,
+): string {
+  const dado = (fromProvider ?? "").trim();
+  if (!isNative) return dado || "???";
+  const nativo = CHAINS[chain as ChainKey]?.nativeSymbol?.trim();
+  // El catálogo manda; el proveedor es la red de seguridad de una red que
+  // todavía no esté declarada, y «???» el último recurso.
+  return nativo || dado || "???";
+}
+
 export function getChain(key: ChainKey): ChainConfig {
   return CHAINS[key];
 }

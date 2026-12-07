@@ -23,7 +23,7 @@
  * monedero importado no pierde nada: la semilla sigue ahí y se vuelve a
  * derivar si se elige de nuevo esa ruta.
  */
-import { evmPath } from "./evmAccounts";
+import { EVM_MAX_ACCOUNTS, evmPath } from "./evmAccounts";
 
 export type EvmPathScheme = "metamask" | "ledgerLive" | "legacy";
 
@@ -146,9 +146,11 @@ export const EVM_DISCOVERY_GAP = 3;
 /**
  * Red de seguridad: tope de cuentas por esquema. Estaba en 20 y una frase con
  * más de 30 cuentas EVM usadas (caso real, 20-10-2026) se quedaba a medias sin
- * decirlo: el margen de arriba es lo que corta la búsqueda de verdad.
+ * decirlo: el margen de arriba es lo que corta la búsqueda de verdad. Es el
+ * MISMO tope que el de las cuentas del monedero (`EVM_MAX_ACCOUNTS`): lo que se
+ * encuentra al importar tiene que poder abrirse después.
  */
-export const EVM_DISCOVERY_MAX_ACCOUNTS = 100;
+export const EVM_DISCOVERY_MAX_ACCOUNTS = EVM_MAX_ACCOUNTS;
 /**
  * Lecturas de saldo a la vez. Iban de una en una (con 350 ms entre cada una) y
  * cada una es multired: con varias cuentas usadas eran minutos con un círculo
@@ -163,6 +165,11 @@ export interface EvmBalanceRead {
   usd: number;
   /** Tokens con saldo (aunque no tengan precio). */
   tokens: number;
+  /**
+   * La dirección ha ENVIADO algo alguna vez (nonce > 0 en alguna red), aunque
+   * hoy esté vacía. Solo se lee cuando no hay saldo (con saldo ya cuenta).
+   */
+  used?: boolean;
 }
 
 export interface DiscoveredEvm extends EvmPathCandidate {
@@ -183,6 +190,16 @@ export interface EvmDiscoveryProgress {
 /** ¿Tiene algo? Con saldo en dólares o con tokens sin precio. */
 export function evmHasFunds(b: EvmBalanceRead): boolean {
   return b.ok && (b.usd > 0 || b.tokens > 0);
+}
+
+/**
+ * ¿Se ha USADO? Con saldo o con algún envío aunque hoy esté vacía. Es lo que
+ * alarga la búsqueda al importar (decisión del dueño, 07-12-2026): con solo el
+ * saldo, una frase con varias direcciones ya vaciadas seguidas cortaba antes de
+ * llegar a las de después, y quedaban fuera del monedero sin decirlo.
+ */
+export function evmIsUsed(b: EvmBalanceRead): boolean {
+  return evmHasFunds(b) || (b.ok && b.used === true);
 }
 
 /** Limitador de concurrencia mínimo: como mucho `n` tareas a la vez. */
@@ -284,7 +301,7 @@ export async function discoverSeedEvm(params: {
       }
       const read = await Promise.all(batch.map(readRow));
       batch.forEach((c, k) => {
-        if (evmHasFunds(read[k].balance)) lastFunded = Math.max(lastFunded, c.accountIndex);
+        if (evmIsUsed(read[k].balance)) lastFunded = Math.max(lastFunded, c.accountIndex);
       });
     }
   };
@@ -306,7 +323,9 @@ export type EvmImportAction =
  * usuario. Solo lo inequívoco: en un índice cuya cuenta actual está VACÍA (o no
  * existe) y en el que UNA sola ruta tiene saldo. Si la cuenta actual tiene
  * saldo, no se toca; si dos rutas compiten, es un conflicto y decide el
- * usuario en el buscador (nunca se borra a ciegas una cuenta con dinero). PURA.
+ * usuario en el buscador (nunca se borra a ciegas una cuenta con dinero).
+ * Además, un índice SIN cuenta cuya única ruta usada está vacía pero con
+ * historial se crea (`evmIsUsed`). PURA.
  */
 export function planEvmImport(
   found: readonly DiscoveredEvm[],
@@ -327,6 +346,21 @@ export function planEvmImport(
   }
   const actions: EvmImportAction[] = [];
   const conflicts: number[] = [];
+  // Índices SIN cuenta en el monedero cuya única ruta usada está vacía pero
+  // tiene historial: se crea, para que la frase se vea entera. Nunca sustituye
+  // una cuenta que ya está (sin dinero de por medio no hay nada que ganar) y,
+  // si dos rutas compiten, no se elige ninguna.
+  const usedOnly = new Map<number, DiscoveredEvm[]>();
+  for (const f of found) {
+    if (funded.has(f.accountIndex) || !evmIsUsed(f.balance)) continue;
+    const list = usedOnly.get(f.accountIndex) ?? [];
+    if (!list.some((x) => x.address.toLowerCase() === f.address.toLowerCase())) list.push(f);
+    usedOnly.set(f.accountIndex, list);
+  }
+  for (const [index, list] of usedOnly) {
+    if (current.has(index) || list.length !== 1) continue;
+    actions.push({ kind: "create", candidate: list[0] });
+  }
   for (const [index, list] of [...funded.entries()].sort((a, b) => a[0] - b[0])) {
     const cur = current.get(index);
     const curRead = found.find((f) => f.address.toLowerCase() === cur);
@@ -342,5 +376,6 @@ export function planEvmImport(
     }
     actions.push({ kind: cur ? "swap" : "create", candidate: others[0] });
   }
+  actions.sort((a, b) => a.candidate.accountIndex - b.candidate.accountIndex);
   return { actions, conflicts };
 }

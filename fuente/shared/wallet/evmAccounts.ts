@@ -58,8 +58,26 @@ export const EVM_FIRST_CLEAN_INDEX = 1;
  * Tope de direcciones limpias por monedero. No es una restricción de producto
  * sino un freno a la metralla: cada índice nuevo es una cuenta más que consultar
  * en saldos y actividad, y una dirección más que el usuario tiene que entender.
+ * Turnkey no pone límite (cuentas ilimitadas por monedero).
+ *
+ * Estaba en 20 (21 cuentas) y se quedaba corto (decisión del dueño,
+ * 07-12-2026): un socio que canceló un reparto de Cofres ya no podía crear
+ * otro, y una frase importada con más de 21 direcciones usadas no se podía
+ * abrir entera. Es el MISMO tope en todas partes («Nueva cuenta», Cofres y la
+ * búsqueda al importar, `EVM_DISCOVERY_MAX_ACCOUNTS`): no pongas otro número.
+ * Y frena solo CREAR cuentas vacías: lo que la búsqueda de una frase importada
+ * encuentra con historia (Bitcoin o Solana de una cuenta alta, que necesita la
+ * EVM de su índice para verse) entra siempre. Un tope nunca esconde dinero.
  */
-export const EVM_MAX_CLEAN_INDEX = 20;
+export const EVM_MAX_CLEAN_INDEX = 99;
+
+/** Cuántas cuentas EVM caben en un monedero (la principal + las limpias). */
+export const EVM_MAX_ACCOUNTS = EVM_MAX_CLEAN_INDEX + 1;
+
+/** El aviso de tope alcanzado, el mismo en todas las pantallas. */
+export function evmAccountLimitMessage(): string {
+  return `Has llegado al tope de ${EVM_MAX_ACCOUNTS} cuentas en este monedero.`;
+}
 
 /** Papel declarado de una dirección EVM del monedero. */
 export type EvmPurpose = "principal" | "limpia";

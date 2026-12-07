@@ -4,11 +4,11 @@ Un único fichero, `muchosigner.html`, que convierte un móvil viejo **sin
 conexión** en una llave para firmar. Todo entra y sale por la cámara y por
 códigos QR: el móvil no se conecta a nada y tu frase no se guarda.
 
-Versión del 2026-12-01 (código 4e588103bc30).
+Versión del 2026-12-07 (código 2c9e15ce42d6).
 SHA-256 de `muchosigner.html`:
 
 ```
-757de7e868f04fdcdedf7996864214d3ad2b3f2554168c839438958e4fdb780c
+5ebfe2d02dd9e96691ab67db0584d5a42238175b0ef8af9ac1deecaeda43192d
 ```
 
 ## Para qué sirve
