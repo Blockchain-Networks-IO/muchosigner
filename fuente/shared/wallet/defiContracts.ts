@@ -140,6 +140,12 @@ export interface FluidDeployment {
   vaultResolver: Address;
   vaultFactory: Address;
   /**
+   * `DexResolver`: el valor de las participaciones de un DEX de Fluid, para
+   * leer los vaults inteligentes (T2/T3/T4). NO es el mismo en todas las
+   * redes: en BNB Chain es otro (`deployments.md`, 12-12-2026).
+   */
+  dexResolver: Address;
+  /**
    * El contrato `Liquidity`: es QUIEN COBRA los tokens de un depósito o una
    * devolución en un vault (el vault llama a `Liquidity.operate` y este hace
    * `transferFrom` del usuario), así que el `approve` va a él, no al vault.
@@ -152,6 +158,7 @@ const FLUID_DEPLOYMENT: FluidDeployment = {
   lendingResolver: "0x48D32f49aFeAEC7AE66ad7B9264f446fc11a1569",
   vaultResolver: "0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC",
   vaultFactory: "0x324c5Dc1fC42c7a4D43d92df1eBA58a54d13Bf2d",
+  dexResolver: "0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07",
   liquidity: "0x52Aa899454998Be5b000Ad077a46Bbe360F4e497",
 };
 
@@ -160,7 +167,7 @@ export const FLUID: Partial<Record<ChainKey, FluidDeployment>> = {
   arbitrum: FLUID_DEPLOYMENT,
   base: FLUID_DEPLOYMENT,
   polygon: FLUID_DEPLOYMENT,
-  bnb: FLUID_DEPLOYMENT,
+  bnb: { ...FLUID_DEPLOYMENT, dexResolver: "0xAf572EfC84d905926F7b05C1B7bE04e4E89542B0" },
 };
 
 /**
